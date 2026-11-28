@@ -131,8 +131,18 @@
     $('sourceLabel').textContent = state.sourceLabel || 'USB / SD';
     if ($('sourceIcon')._src !== state.source) { $('sourceIcon')._src = state.source; icon($('sourceIcon'), isExt ? 'bluetooth' : 'usb'); }
     $('seek').parentNode.classList.toggle('locked', state.canSeek === false);
-    if (isExt && !state.title) $('title').textContent = state.ext && state.ext.connected ? 'Nothing playing on ' + (state.sourceLabel || 'Bluetooth') : 'Waiting for your phone';
-    if (isExt && !state.title) $('sub').textContent = state.ext && state.ext.access ? 'Press play on your phone or here' : 'Allow media access in Settings';
+    if (isExt && !state.title) {
+      if (state.control === 'buttons' || state.control === 'keys') {
+        $('title').textContent = 'Bluetooth music';
+        $('sub').textContent = 'Controls go to ' + (state.sourceLabel || 'the Bluetooth app') + (state.ext && state.ext.access ? '' : ' · song names need media access');
+      } else if (state.ext && state.ext.connected) {
+        $('title').textContent = 'Nothing playing on ' + (state.sourceLabel || 'Bluetooth');
+        $('sub').textContent = 'Press play on your phone or here';
+      } else {
+        $('title').textContent = 'Waiting for your phone';
+        $('sub').textContent = 'Connect it over Bluetooth, then press play';
+      }
+    }
     renderBtStatus();
     if (state.id !== lastCurrentId) { lastCurrentId = state.id; renderList(true); }
     if (!state.playing) wake(); // keep controls visible while paused
@@ -369,6 +379,9 @@
   $('btAccess').addEventListener('click', function () { Bridge.openMediaAccess(); });
   $('btSettings').addEventListener('click', function () { Bridge.openBluetoothSettings(); });
   $('btRefresh').addEventListener('click', function () { Bridge.refreshExternal(); });
+  $('btMic').addEventListener('click', function () { Bridge.requestMic(); });
+  $('btOpenApp').addEventListener('click', function () { Bridge.openBtApp(); });
+  $('btAppSelect').addEventListener('change', function () { Bridge.setBtApp(this.value); });
 
   var TAP_TEXT = {
     'system:ok': ['ok', 'Visuals: hearing the phone audio directly'],
@@ -392,16 +405,37 @@
   function renderBtStatus() {
     if (!Bridge.isNative || !state.ext) return;
     var e = state.ext;
+    var bt = state.btApp || {};
     var html = '';
-    html += e.access ? row('ok', 'Media access allowed') : row('bad', 'Media access not allowed', 'Needed to see and control your phone\'s music. Tap “Allow media access”, then enable Pulse Player.');
-    if (e.connected) html += row('ok', 'Player found: ' + (e.app || e.pkg), (e.viaAvrcp ? 'Android Bluetooth (AVRCP)' : e.pkg) + (e.canSeek ? ' · seeking supported' : ' · no seeking'));
-    else html += row('warn', 'No player found yet', 'Connect your phone over Bluetooth and press play on it.');
+    if (state.device) html += row('ok', state.device);
+    if (e.connected) {
+      html += row('ok', 'Controls: connected to ' + (e.app || e.pkg), (e.viaAvrcp ? 'Android Bluetooth (AVRCP)' : e.pkg) + (e.canSeek ? ' · seeking supported' : ' · no seeking'));
+    } else if (state.control === 'buttons') {
+      html += row('ok', 'Controls: media buttons → ' + bt.label, bt.pkg + (bt.buttons ? ' · has a media-button receiver' : ' · via system media keys'));
+    } else {
+      html += row('ok', 'Controls: system media buttons', 'Sent to whichever app played audio last (normally BT Music). Pick your Bluetooth app below for a direct connection.');
+    }
+    html += e.access
+      ? row('ok', 'Media access allowed')
+      : row('warn', 'Media access not allowed (optional)', 'Controls still work without it. It\'s only needed to show song names and progress. If “Allow media access” opens nothing, your unit hides that setting.');
+    if (state.broadcast) html += row('ok', 'Receiving song info broadcasts');
     if (e.sessions) html += row('ok', 'Players on this unit', e.sessions);
     html += row(e.avrcp ? 'ok' : 'warn', e.avrcp ? 'Android Bluetooth stack: available' : 'Android Bluetooth stack: not used by this unit',
       e.avrcp ? '' : 'Your unit probably uses its own Bluetooth app — that\'s fine if it appears above.');
     var t = TAP_TEXT[state.tapStatus] || ['warn', 'Visuals: ' + state.tapStatus];
     html += row(t[0], t[1]);
-    if (!state.micPermission && state.vizInput !== 'sim') html += row('warn', 'Recording permission not granted', 'Needed for System and Mic visuals.');
+    if (!state.micPermission && state.vizInput !== 'sim') html += row('warn', 'Microphone permission not granted', 'Needed for System and Mic visuals. Tap “Allow microphone”.');
+    $('btMic').classList.toggle('hidden', !!state.micPermission);
+    var sel = $('btAppSelect'), key = JSON.stringify(bt.candidates || []) + bt.chosen;
+    if (sel._key !== key) {
+      sel._key = key;
+      var opts = '<option value="">Automatic' + (bt.label && !bt.chosen ? ' (' + esc(bt.label) + ')' : '') + '</option>';
+      (bt.candidates || []).forEach(function (c) {
+        opts += '<option value="' + esc(c.pkg) + '"' + (c.pkg === bt.chosen ? ' selected' : '') + '>' +
+          esc(c.label) + ' — ' + esc(c.pkg) + (c.buttons ? ' ✓' : '') + '</option>';
+      });
+      sel.innerHTML = opts;
+    }
     if (html !== lastBt) { $('btStatus').innerHTML = html; lastBt = html; }
     $('btAccess').classList.toggle('hidden', !!e.access);
     paintSource(state.sourceMode || 'auto');

@@ -59,6 +59,11 @@ body.ext .source-chip { background: rgba(41,121,255,.25); color: #9ec5ff; }
 body.ext #shuffle, body.ext #repeat { visibility: hidden; }
 .seek.locked input[type=range] { opacity: .35; pointer-events: none; }
 .status-list { display: grid; gap: 8px; }
+.select {
+  width: 100%; height: 52px; border-radius: 14px; border: 1px solid var(--line); padding: 0 14px;
+  background: rgba(255,255,255,.07); color: var(--text); font-size: 16px;
+}
+.select option { background: #14102a; color: #fff; }
 .status-row { display: flex; gap: 12px; align-items: flex-start; font-size: 15px; line-height: 1.35; }
 .status-row b { flex: none; width: 22px; text-align: center; }
 .status-row .ok { color: #7dffb2; } .status-row .bad { color: #ff6b81; } .status-row .warn { color: #ffd166; }

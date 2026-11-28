@@ -133,4 +133,6 @@ object Prefs {
     const val SOURCE_MODE = "source_mode"
     const val VIZ_INPUT = "viz_input"
     const val LAST_SOURCE = "last_source"
+    const val BT_APP = "bt_app"
+    const val MIC_ASKED = "mic_asked"
 }

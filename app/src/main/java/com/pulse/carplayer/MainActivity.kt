@@ -3,8 +3,11 @@ package com.pulse.carplayer
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -70,6 +73,36 @@ class MainActivity : AppCompatActivity() {
     // Bluetooth / other apps
     private lateinit var ext: ExternalMedia
     private lateinit var tap: ExternalAudioTap
+    private lateinit var btApp: HeadUnitBtApp
+
+    // "Now playing" broadcasts some players send (works without media access)
+    private var bTitle = ""
+    private var bArtist = ""
+    private var bAlbum = ""
+    private var bPlaying: Boolean? = null
+    private var bAt = 0L
+    private val metaReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val t = i.getStringExtra("track") ?: i.getStringExtra("title")
+            if (!t.isNullOrBlank()) {
+                bTitle = t
+                bArtist = i.getStringExtra("artist") ?: ""
+                bAlbum = i.getStringExtra("album") ?: ""
+            }
+            if (i.hasExtra("playing")) bPlaying = i.getBooleanExtra("playing", false)
+            else if (i.hasExtra("isPlaying")) bPlaying = i.getBooleanExtra("isPlaying", false)
+            bAt = System.currentTimeMillis()
+            if (bPlaying == true) setLastActive("external")
+            onExternalChanged()
+        }
+    }
+    private val META_ACTIONS = arrayOf(
+        "com.android.music.metachanged", "com.android.music.playstatechanged", "com.android.music.playbackcomplete",
+        "com.android.music.queuechanged", "com.htc.music.metachanged", "com.sec.android.app.music.metachanged",
+        "com.samsung.sec.android.MusicPlayer.metachanged", "com.miui.player.metachanged", "com.sonyericsson.music.metachanged",
+        "com.spotify.music.metadatachanged", "com.spotify.music.playbackstatechanged", "com.andrew.apollo.metachanged",
+        "com.maxmpz.audioplayer.TRACK_CHANGED", "com.maxmpz.audioplayer.STATUS_CHANGED",
+    )
     private var started = false
     /** "auto" | "local" | "external" */
     private var sourceMode = "auto"
@@ -122,6 +155,8 @@ class MainActivity : AppCompatActivity() {
         lastActive = prefs.getString(Prefs.LAST_SOURCE, "local") ?: "local"
         ext = ExternalMedia(this) { main.post { onExternalChanged() } }
         tap = ExternalAudioTap(this).apply { mode = prefs.getString(Prefs.VIZ_INPUT, "auto") ?: "auto" }
+        btApp = HeadUnitBtApp(this).apply { chosenPkg = prefs.getString(Prefs.BT_APP, null) }
+        io.execute { btApp.candidates() } // warm the app list off the main thread
 
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             WebView.setWebContentsDebuggingEnabled(true)
@@ -194,12 +229,17 @@ class MainActivity : AppCompatActivity() {
         main.post(ticker)
         started = true
         ext.start()
+        try {
+            ContextCompat.registerReceiver(this, metaReceiver, IntentFilter().apply { META_ACTIONS.forEach { addAction(it) } },
+                ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {}
         updateSource()
     }
 
     override fun onStop() {
         started = false
         ext.stop()
+        try { unregisterReceiver(metaReceiver) } catch (_: Exception) {}
         tap.stop()
         main.removeCallbacks(ticker)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -319,7 +359,7 @@ class MainActivity : AppCompatActivity() {
         // Don't steal audio from the phone: if Bluetooth/another app is playing, or was the
         // last thing playing when the car was switched off, only load the song (paused).
         val externalWasLast = prefs.getString(Prefs.LAST_SOURCE, "local") == "external"
-        if (!ext.isPlaying && !externalWasLast) c.play()
+        if (!extPlaying() && !externalWasLast) c.play()
     }
 
     private fun setLastActive(src: String) {
@@ -334,13 +374,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun localPlaying() = controller?.isPlaying == true
 
+    /** Phone / Bluetooth playing, from the best information we have. */
+    private fun extPlaying(): Boolean = when {
+        ext.connected -> ext.isPlaying
+        bPlaying != null && System.currentTimeMillis() - bAt < 30 * 60_000 -> bPlaying == true
+        else -> btApp.assumedPlaying
+    }
+
+    /** Can we reach the Bluetooth player at all? */
+    // System media keys always reach *something*, so Bluetooth is always selectable.
+    private fun extReachable() = true
+
     private fun effectiveSource(): String = when (sourceMode) {
         "local" -> "local"
         "external" -> "external"
         else -> when {
             localPlaying() -> "local"
-            ext.isPlaying -> "external"
-            lastActive == "external" && ext.connected -> "external"
+            extPlaying() -> "external"
+            lastActive == "external" && extReachable() -> "external"
             else -> "local"
         }
     }
@@ -349,19 +400,22 @@ class MainActivity : AppCompatActivity() {
         if (localPlaying()) {
             setLastActive("local")
             // Starting a song here pauses the phone / Bluetooth player.
-            if (sourceMode != "external" && ext.isPlaying) ext.pause()
+            if (sourceMode != "external" && extPlaying()) {
+                if (ext.connected) ext.pause() else if (btApp.assumedPlaying || bPlaying == true) btApp.pause()
+                btApp.assumedPlaying = false
+            }
         }
         updateSource()
         updateState(push = true)
     }
 
     private fun onExternalChanged() {
-        if (ext.isPlaying) {
+        if (extPlaying()) {
             setLastActive("external")
             // Phone started playing over Bluetooth: pause our own player so they don't overlap.
             if (sourceMode != "local" && localPlaying()) controller?.pause()
         }
-        tap.externalPlaying = ext.isPlaying
+        tap.externalPlaying = extPlaying()
         updateExternalArtwork()
         updateSource()
         updateState(push = true)
@@ -373,6 +427,7 @@ class MainActivity : AppCompatActivity() {
             currentSource = s
             emit("art")
         }
+        if (s == "external" && started && tap.mode != "sim" && tap.mode != "off") askMic(force = false)
         val wantTap = started && s == "external" && tap.mode != "sim" && tap.mode != "off"
         if (wantTap && !tap.running) tap.start()
         if (!wantTap && tap.running) tap.stop()
@@ -391,7 +446,11 @@ class MainActivity : AppCompatActivity() {
             .put("connected", c != null)
             .put("source", currentSource)
             .put("sourceMode", sourceMode)
-            .put("sourceLabel", if (external) ext.appLabel.ifEmpty { "Bluetooth" } else "USB / SD")
+            .put("sourceLabel", if (external) (if (ext.connected) ext.appLabel else btApp.selected()?.label ?: "").ifEmpty { "Bluetooth" } else "USB / SD")
+            .put("device", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("control", if (ext.connected) "session" else if (btApp.selected() != null) "buttons" else "keys")
+            .put("btApp", btApp.toJson())
+            .put("broadcast", bAt > 0)
             .put("scanning", scanning)
             .put("latency", SpectrumAnalyzer.latencyMs)
             .put("resume", prefs.getBoolean(Prefs.RESUME, true))
@@ -408,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                 .put("viaAvrcp", ext.viaAvrcp)
                 .put("playing", ext.isPlaying)
                 .put("canSeek", ext.canSeek))
-        if (external) {
+        if (external && ext.connected) {
             json.put("playing", ext.isPlaying)
                 .put("playWhenReady", ext.isPlaying)
                 .put("buffering", false)
@@ -420,6 +479,21 @@ class MainActivity : AppCompatActivity() {
                 .put("pos", ext.positionMs)
                 .put("dur", ext.durationMs)
                 .put("canSeek", ext.canSeek)
+                .put("shuffle", false)
+                .put("repeat", 0)
+        } else if (external) {
+            // No media access: controls go out as media-button presses; song info only if broadcast.
+            json.put("playing", extPlaying())
+                .put("playWhenReady", extPlaying())
+                .put("buffering", false)
+                .put("id", "ext:bt:" + bTitle)
+                .put("index", -1)
+                .put("title", bTitle)
+                .put("artist", bArtist)
+                .put("album", bAlbum)
+                .put("pos", 0)
+                .put("dur", 0)
+                .put("canSeek", false)
                 .put("shuffle", false)
                 .put("repeat", 0)
         } else if (c != null) {
@@ -507,9 +581,54 @@ class MainActivity : AppCompatActivity() {
         updateState(push = true)
     }
 
-    private fun openSettings(action: String, fallback: String) {
+    /** Head units often hide this screen; try every known way in. */
+    private fun openNotificationAccess() {
+        val me = ComponentName(this, MediaListenerService::class.java).flattenToString()
+        val attempts = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= 30) {
+            attempts += Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, me)
+        }
+        attempts += Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+        attempts += Intent().setClassName("com.android.settings", "com.android.settings.Settings\$NotificationAccessSettingsActivity")
+        attempts += Intent().setClassName("com.android.settings", "com.android.settings.Settings\$ManageApplicationsActivity")
+            .putExtra(":settings:show_fragment", "com.android.settings.notification.NotificationAccessSettings")
+        attempts += Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        for (i in attempts) {
+            if (i.resolveActivity(packageManager) == null) continue
+            try {
+                startActivity(i)
+                if (i.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    Toast.makeText(this, "Look for “Notification access” or “Special app access” and enable Pulse Player",
+                        Toast.LENGTH_LONG).show()
+                }
+                return
+            } catch (_: Exception) {}
+        }
+        Toast.makeText(this, "This head unit hides that setting. Bluetooth controls still work via media buttons.",
+            Toast.LENGTH_LONG).show()
+    }
+
+    private fun openAppDetails() {
+        openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "Couldn't open app settings", Uri.parse("package:$packageName"))
+    }
+
+    /** Ask for the microphone; if Android won't show the prompt any more, open the app's settings page. */
+    private fun askMic(force: Boolean) {
+        if (tap.hasMicPermission()) return
+        val asked = prefs.getBoolean(Prefs.MIC_ASKED, false)
+        if (!asked || shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            prefs.edit().putBoolean(Prefs.MIC_ASKED, true).apply()
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (force) {
+            openAppDetails()
+            Toast.makeText(this, "Open Permissions and allow Microphone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openSettings(action: String, fallback: String, data: Uri? = null) {
         try {
-            startActivity(Intent(action))
+            startActivity(Intent(action).apply { if (data != null) setData(data) })
         } catch (e: Exception) {
             Toast.makeText(this, fallback, Toast.LENGTH_LONG).show()
         }
@@ -554,7 +673,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun togglePlay() = main.post {
-            if (currentSource == "external") { ext.toggle(); return@post }
+            if (currentSource == "external") {
+                if (ext.connected) ext.toggle() else { btApp.playPause(); if (btApp.assumedPlaying) controller?.pause() }
+                onExternalChanged()
+                return@post
+            }
             val c = controller ?: return@post
             if (c.mediaItemCount == 0) {
                 if (tracks.isNotEmpty()) playIndex(0)
@@ -565,8 +688,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        @JavascriptInterface fun next() = main.post { if (currentSource == "external") ext.next() else controller?.seekToNext() }
-        @JavascriptInterface fun previous() = main.post { if (currentSource == "external") ext.previous() else controller?.seekToPrevious() }
+        @JavascriptInterface fun next() = main.post {
+            if (currentSource != "external") controller?.seekToNext()
+            else if (ext.connected) ext.next() else { btApp.next(); onExternalChanged() }
+        }
+        @JavascriptInterface fun previous() = main.post {
+            if (currentSource != "external") controller?.seekToPrevious()
+            else if (ext.connected) ext.previous() else { btApp.previous(); onExternalChanged() }
+        }
+
+        @JavascriptInterface
+        fun setBtApp(pkg: String) = main.post {
+            btApp.chosenPkg = pkg.ifEmpty { null }
+            prefs.edit().putString(Prefs.BT_APP, btApp.chosenPkg).apply()
+            updateState(push = true)
+        }
+
+        @JavascriptInterface
+        fun openBtApp() = main.post {
+            if (!btApp.launch()) Toast.makeText(this@MainActivity, "Couldn't open the Bluetooth app", Toast.LENGTH_SHORT).show()
+        }
+
+        @JavascriptInterface fun openAppSettings() = main.post { openAppDetails() }
         @JavascriptInterface fun seekTo(ms: Double) = main.post {
             if (currentSource == "external") ext.seekTo(ms.toLong()) else controller?.seekTo(ms.toLong())
         }
@@ -579,20 +722,16 @@ class MainActivity : AppCompatActivity() {
         fun setVizInput(mode: String) = main.post {
             tap.mode = mode
             prefs.edit().putString(Prefs.VIZ_INPUT, mode).apply()
-            if ((mode == "auto" || mode == "system" || mode == "mic") && !tap.hasMicPermission()) {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            } else restartTap()
+            if ((mode == "auto" || mode == "system" || mode == "mic") && !tap.hasMicPermission()) askMic(force = true)
+            else restartTap()
             updateState(push = true)
         }
 
         @JavascriptInterface
-        fun requestMic() = main.post { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+        fun requestMic() = main.post { askMic(force = true) }
 
         @JavascriptInterface
-        fun openMediaAccess() = main.post {
-            openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
-                "This head unit hides the notification-access screen. See Settings → Bluetooth for the adb command.")
-        }
+        fun openMediaAccess() = main.post { openNotificationAccess() }
 
         @JavascriptInterface
         fun openBluetoothSettings() = main.post {

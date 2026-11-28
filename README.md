@@ -33,7 +33,12 @@ what's playing on the phone (title, artist, album, artwork and position) and
 controls it: play, pause, next, previous and seek. A badge on the now-playing card
 shows the current source. Tap it to switch between **USB / SD** and **Bluetooth**.
 
-**One-time setup:** open Settings → *Bluetooth & phone* → **Allow media access**
+**Controls work with no setup.** Pulse finds the head unit's Bluetooth music app
+and sends it the same play / pause / next / previous button presses the steering
+wheel sends. If it picks the wrong app, choose yours under Settings → *Bluetooth
+music app*.
+
+**Optional, for song names and progress:** open Settings → *Bluetooth & phone* → **Allow media access**
 and enable Pulse Player. (That's Android's "notification access", the permission
 apps need to read other players' media controls.) Some head units hide that
 screen. In that case, connect a computer and run this once:
