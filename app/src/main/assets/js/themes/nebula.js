@@ -63,7 +63,7 @@ PulseThemes.register({
     for (var d = 0; d < DISK; d++) {
       var a = Math.random() * Math.PI * 2, rr = 6.5 + Math.pow(Math.random(), 2) * 6;
       dp[d * 3] = Math.cos(a) * rr; dp[d * 3 + 1] = (Math.random() - 0.5) * 0.35; dp[d * 3 + 2] = Math.sin(a) * rr;
-      P.at((rr - 6.5) / 6, tmp); dc[d * 3] = tmp.r; dc[d * 3 + 1] = tmp.g; dc[d * 3 + 2] = tmp.b;
+      P.at((rr - 6.5) / 6, tmp).multiplyScalar(1.8); dc[d * 3] = tmp.r; dc[d * 3 + 1] = tmp.g; dc[d * 3 + 2] = tmp.b;
     }
     var dGeo = new THREE.BufferGeometry();
     dGeo.setAttribute('position', new THREE.BufferAttribute(dp, 3));
@@ -79,6 +79,7 @@ PulseThemes.register({
     return {
       scene: scene,
       camera: camera,
+      post: { bloom: 1.2, threshold: 0.75, radius: 1.15 },
       resize: function (w, h) { uniforms.uScale.value = h / 600; },
       update: function (f, dt) {
         uniforms.uTime.value = f.time;

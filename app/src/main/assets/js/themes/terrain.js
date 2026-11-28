@@ -65,7 +65,8 @@ PulseThemes.register({
         '  float y = vUv.y;',
         '  float bands = step(0.5, fract(y * 14.0 - uTime * 0.4));',
         '  float cut = y < 0.48 ? mix(1.0, bands, smoothstep(0.48, 0.1, y)) : 1.0;',
-        '  gl_FragColor = vec4(c * (1.1 + uBass * 0.6), cut);',
+        '  gl_FragColor = vec4(c * (1.25 + uBass * 0.7), cut);',
+        Visualizer.OUTPUT,
         '}'
       ].join('\n')
     }));
@@ -73,7 +74,7 @@ PulseThemes.register({
     scene.add(sun);
 
     var halo = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshBasicMaterial({
-      color: P.c, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+      color: P.c, transparent: true, opacity: 0.08, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
     }));
     halo.position.set(0, 6, -63);
     scene.add(halo);
@@ -92,6 +93,7 @@ PulseThemes.register({
     return {
       scene: scene,
       camera: camera,
+      post: { bloom: 1.1, threshold: 0.9, vignette: 0.55, aberration: 0 },
       update: function (f, dt) {
         var speed = 5 + f.level * 22 + f.beat * 8;
         scroll += dt * speed;
@@ -106,7 +108,7 @@ PulseThemes.register({
           var h = hist[i];
           p[i * 3 + 1] = h;
           var t = Math.min(1, h / 6);
-          tmp.copy(cA).lerp(cTop, t).multiplyScalar(0.75 + f.beat * 0.5);
+          tmp.copy(cA).lerp(cTop, t).multiplyScalar(1.0 + t * 0.7 + f.beat * 0.6);
           cl[i * 3] = tmp.r; cl[i * 3 + 1] = tmp.g; cl[i * 3 + 2] = tmp.b;
         }
         geo.attributes.position.needsUpdate = true;

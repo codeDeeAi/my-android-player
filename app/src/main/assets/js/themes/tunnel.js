@@ -38,7 +38,7 @@ PulseThemes.register({
     }
     var spGeo = new THREE.BufferGeometry();
     spGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-    var streaks = new THREE.Points(spGeo, new THREE.PointsMaterial({ color: P.a, size: 0.06, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+    var streaks = new THREE.Points(spGeo, new THREE.PointsMaterial({ color: P.a.clone().multiplyScalar(3), size: 0.06, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
     scene.add(streaks);
 
     function pathX(z, t) { return Math.sin(z * 0.045 + t * 0.4) * 3.2; }
@@ -58,6 +58,7 @@ PulseThemes.register({
     return {
       scene: scene,
       camera: camera,
+      post: { bloom: 1.3, threshold: 0.85, radius: 1.1, aberration: 0.0025 },
       update: function (f, dt) {
         var speed = 10 + f.level * 40 + f.beat * 15;
         travel += dt * speed;
@@ -69,7 +70,7 @@ PulseThemes.register({
           var worldZ = ringZ[r] - travel;  // path coordinate
           var cx = pathX(worldZ, f.time), cy = pathY(worldZ, f.time);
           var depth = Math.min(1, -ringZ[r] / LEN);
-          P.at((ringHue[r] + depth * 0.5) % 1, tmp).multiplyScalar(1.2 - depth * 0.7 + ringKick[r] * 0.8);
+          P.at((ringHue[r] + depth * 0.5) % 1, tmp).multiplyScalar((1.2 - depth * 0.7 + ringKick[r] * 0.8) * 2.2);
           var twist = worldZ * 0.02;
           for (var s = 0; s < SEG; s++) {
             var v = r * SEG + s, ang = s / SEG * Math.PI * 2 + twist, rad = shape[v];

@@ -30,18 +30,45 @@ WebView UI: player controls + Three.js visualizer themes
 
 | Theme | What it looks like |
 |---|---|
-| Neon Ring | A circle of 128 3D bars with a reflection and a pulsing core |
-| Particle Nebula | A sphere of up to 16k particles, each latitude driven by a frequency band |
+| Neon Ring | Brushed-metal bars with glowing tips around a chrome core, on a mirror floor |
+| Liquid Chrome | A mirror-finish blob in a lit studio that ripples with the music, with orbiting light rings |
+| Equalizer City | A neon skyline where every row of towers is a moment of the song, reflected in a glossy street |
+| Aurora Lake | Northern lights that dance to the spectrum over a still, reflective lake |
 | Retro Highway | Wireframe mountains built from the spectrum, flowing toward you under a striped sun |
 | Hyper Tunnel | A winding tunnel of rings, each ring holding the spectrum from the moment it appeared |
-| Liquid Orb | A sphere deformed by noise that ripples with the mids and swells on the bass |
+| Particle Nebula | A sphere of up to 16k glowing particles, each latitude driven by a frequency band |
 
 There are also seven colour palettes: Neon, Sunset, Aurora, Ember, Ice, Acid and Mono.
 Pick a theme in the 🎨 panel, or swipe left or right on the visuals.
 
+### Rendering
+
+The visuals use a showroom-style pipeline built only from the three.js core (no add-ons):
+
+- **HDR rendering + bloom:** bright parts glow realistically. The bloom is a
+  5-level dual-filter blur, followed by ACES filmic tone mapping, a vignette and
+  light film grain.
+- **Studio reflections:** a procedural light box (strip lights and coloured soft
+  boxes) is pre-filtered with `PMREMGenerator`, so chrome and metal pick up
+  real reflections.
+- **Mirror floors:** a planar reflection is rendered at reduced resolution, then
+  softened and faded into the distance.
+- **Contact shadows:** soft shadows ground objects that float above the floor.
+
+Graphics quality scales the cost of all this:
+
+| Quality | Post-processing | Mirror floors | MSAA | Frame rate |
+|---|---|---|---|---|
+| **Low** | none, tone mapping only | off | off | capped at 30 fps |
+| **Medium** | bloom at half resolution | 35% resolution | off | 60 fps |
+| **High** | bloom at half resolution, plus colour fringe | 60% resolution | 4× | 60 fps |
+
+Start with **Medium** on a head unit and drop to **Low** if it stutters.
+
 To add a theme, create `app/src/main/assets/js/themes/<name>.js` that calls
 `PulseThemes.register({ id, name, description, create(ctx) })`, then add a
-`<script>` tag for it in `index.html`. Use the existing themes as templates.
+`<script>` tag for it in `index.html`. `ctx` provides `env` (studio reflections),
+`addMirror(opts)` and `contactShadow(radius)`. Use the existing themes as templates.
 
 ## Build
 

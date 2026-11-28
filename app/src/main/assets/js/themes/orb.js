@@ -1,104 +1,103 @@
-/* Liquid Orb — a noise-deformed sphere that ripples with the music, inside a spinning cage. */
+/* Liquid Chrome — a mirror-finish blob that ripples with the music in a lit studio. */
 PulseThemes.register({
   id: 'orb',
-  name: 'Liquid Orb',
-  description: 'A molten sphere that ripples and swells with every beat',
+  name: 'Liquid Chrome',
+  description: 'A molten chrome sphere in a studio, rippling with every beat',
   create: function (ctx) {
     var THREE = ctx.THREE, P = ctx.palette, q = ctx.quality;
     var scene = new THREE.Scene();
-    var camera = new THREE.PerspectiveCamera(50, ctx.width / ctx.height, 0.1, 400);
-    camera.position.set(0, 0, 11);
-
-    // Ashima 3D simplex noise (MIT)
-    var NOISE = [
-      'vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}',
-      'vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}',
-      'vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}',
-      'vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}',
-      'float snoise(vec3 v){',
-      ' const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);',
-      ' vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);',
-      ' vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);',
-      ' vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;',
-      ' i=mod289(i);',
-      ' vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));',
-      ' float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;',
-      ' vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);',
-      ' vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);',
-      ' vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);',
-      ' vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));',
-      ' vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;',
-      ' vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);',
-      ' vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));',
-      ' p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;',
-      ' vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;',
-      ' return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));',
-      '}'
-    ].join('\n');
+    scene.environment = ctx.env;
+    scene.fog = new THREE.Fog(P.bg, 16, 40);
+    var camera = new THREE.PerspectiveCamera(42, ctx.width / ctx.height, 0.1, 200);
 
     var uniforms = {
       uTime: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uBeat: { value: 0 },
-      uBands: { value: new Float32Array(64) },
-      uA: { value: P.a }, uB: { value: P.b }, uC: { value: P.c }
+      uBands: { value: new Float32Array(64) }
     };
-    var detail = [3, 4, 5][q.detail];
-    var orb = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, detail), new THREE.ShaderMaterial({
-      uniforms: uniforms,
-      vertexShader: [
-        NOISE,
-        'uniform float uTime, uBass, uMid, uTreble, uBeat; uniform float uBands[64];',
-        'varying float vDisp; varying vec3 vNormal; varying vec3 vView;',
-        'void main(){',
-        '  vec3 n = normalize(position);',
-        '  float lat = abs(n.y);',
-        '  float band = uBands[int(min(63.0, lat * 64.0))];',
-        '  float slow = snoise(n * 1.4 + vec3(uTime * 0.25));',
-        '  float fast = snoise(n * 4.0 + vec3(uTime * 0.9)) * (0.1 + uTreble * 0.5);',
-        '  float disp = slow * (0.18 + uMid * 0.5) + fast + band * 0.55 + uBass * 0.35 + uBeat * 0.2;',
-        '  vDisp = disp;',
-        '  vec3 p = position + n * disp;',
-        '  vec4 mv = modelViewMatrix * vec4(p, 1.0);',
-        '  vNormal = normalize(normalMatrix * n);',
-        '  vView = normalize(-mv.xyz);',
-        '  gl_Position = projectionMatrix * mv;',
-        '}'
-      ].join('\n'),
-      fragmentShader: [
-        'uniform vec3 uA, uB, uC; uniform float uBeat;',
-        'varying float vDisp; varying vec3 vNormal; varying vec3 vView;',
-        'void main(){',
-        '  float fres = pow(1.0 - max(dot(vNormal, vView), 0.0), 2.2);',
-        '  float t = clamp(vDisp * 0.6 + 0.3, 0.0, 1.0);',
-        '  vec3 base = mix(uC, uB, t);',
-        '  vec3 col = mix(base * 0.35, uA, fres) + uA * uBeat * 0.25;',
-        '  gl_FragColor = vec4(col, 1.0);',
-        '}'
-      ].join('\n')
-    }));
-    scene.add(orb);
 
-    var cage = new THREE.Mesh(new THREE.IcosahedronGeometry(4.6, 1), new THREE.MeshBasicMaterial({
-      color: P.b, wireframe: true, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false
-    }));
-    scene.add(cage);
+    // PBR chrome; the vertex shader is patched to displace the surface and rebuild normals,
+    // so reflections of the studio lights bend correctly over the ripples.
+    var useIri = q.detail === 2;
+    var mat = new (useIri ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+      color: new THREE.Color(0xffffff).lerp(P.a, 0.18), metalness: 1, roughness: 0.07, envMapIntensity: 1.35
+    });
+    if (useIri) { mat.iridescence = 0.55; mat.iridescenceIOR = 1.4; mat.clearcoat = 0.6; }
+    mat.onBeforeCompile = function (shader) {
+      for (var k in uniforms) shader.uniforms[k] = uniforms[k];
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', [
+          '#include <common>',
+          'uniform float uTime, uBass, uMid, uTreble, uBeat; uniform float uBands[64];',
+          Visualizer.NOISE,
+          'float dispAt(vec3 p){',
+          '  vec3 n = normalize(p);',
+          '  float band = uBands[int(min(63.0, abs(n.y) * 64.0))];',
+          '  float slow = snoise(n * 1.25 + vec3(uTime * 0.22));',
+          '  float fast = snoise(n * 3.0 + vec3(uTime * 0.6)) * (0.025 + uTreble * 0.12);',
+          '  return slow * (0.14 + uMid * 0.3) + fast + band * 0.28 + uBass * 0.22 + uBeat * 0.1;',
+          '}',
+          'vec3 displaced(vec3 p){ return p + normalize(p) * dispAt(p); }'
+        ].join('\n'))
+        .replace('#include <beginnormal_vertex>', [
+          'vec3 _n = normalize(position);',
+          'vec3 _t = normalize(cross(_n, abs(_n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));',
+          'vec3 _b = cross(_n, _t);',
+          'vec3 _d0 = displaced(position);',
+          'vec3 _d1 = displaced(position + _t * 0.015);',
+          'vec3 _d2 = displaced(position + _b * 0.015);',
+          'vec3 objectNormal = normalize(cross(_d1 - _d0, _d2 - _d0));',
+          'if (dot(objectNormal, _n) < 0.0) objectNormal = -objectNormal;',
+          '#ifdef USE_TANGENT',
+          'vec3 objectTangent = vec3(tangent.xyz);',
+          '#endif'
+        ].join('\n'))
+        .replace('#include <begin_vertex>', 'vec3 transformed = _d0;');
+    };
+    var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1.9, [3, 4, 4][q.detail]), mat);
+    blob.position.y = 3;
+    scene.add(blob);
 
-    // Orbiting dust
-    var DUST = Math.round(2500 * q.particles);
-    var dp = new Float32Array(DUST * 3);
-    for (var i = 0; i < DUST; i++) {
-      var a = Math.random() * Math.PI * 2, r = 5.5 + Math.random() * 3.5, y = (Math.random() - 0.5) * 1.4;
-      dp[i * 3] = Math.cos(a) * r; dp[i * 3 + 1] = y; dp[i * 3 + 2] = Math.sin(a) * r;
+    // Glowing orbit rings
+    var rings = [];
+    for (var i = 0; i < 3; i++) {
+      var ring = new THREE.Mesh(new THREE.TorusGeometry(3.1 + i * 0.45, 0.018, 8, 160),
+        new THREE.MeshBasicMaterial({ color: P.at(i / 2).clone().multiplyScalar(1.7) }));
+      ring.rotation.set(Math.PI / 2 + (i - 1) * 0.35, i * 0.6, 0);
+      ring.position.y = 3;
+      rings.push(ring);
+      scene.add(ring);
     }
-    var dGeo = new THREE.BufferGeometry();
-    dGeo.setAttribute('position', new THREE.BufferAttribute(dp, 3));
-    var dust = new THREE.Points(dGeo, new THREE.PointsMaterial({ color: P.a, size: 0.05, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
-    dust.rotation.x = 0.4;
-    scene.add(dust);
-    scene.add(Visualizer.starfield(Math.round(700 * q.particles), 120, P.c));
+
+    // Satellites: small emissive beads riding the rings
+    var SAT = 18, satGeo = new THREE.SphereGeometry(0.07, 12, 8), sats = [];
+    for (var s = 0; s < SAT; s++) {
+      var bead = new THREE.Mesh(satGeo, new THREE.MeshBasicMaterial({ color: P.at(s / SAT).clone().multiplyScalar(2.4) }));
+      bead.userData = { ring: s % 3, phase: Math.random() * Math.PI * 2, speed: 0.4 + Math.random() * 0.6 };
+      sats.push(bead);
+      scene.add(bead);
+    }
+
+    scene.add(ctx.addMirror({
+      size: 60, color: P.bg.clone().multiplyScalar(0.5), bg: P.bg, strength: 0.85, blur: 1.6,
+      grid: 0.18, gridSize: 2, gridColor: new THREE.Color(0x30303a), fadeNear: 7, fadeFar: 26
+    }));
+    var shadow = ctx.contactShadow(2.6, 0.85);
+    scene.add(shadow);
+
+    // Key + rim lights add speculars on top of the environment
+    var key = new THREE.SpotLight(0xffffff, 30, 30, 0.6, 0.6, 1.5);
+    key.position.set(4, 10, 6);
+    key.target = blob;
+    var rim = new THREE.PointLight(P.c, 12, 20, 1.5);
+    rim.position.set(-5, 4, -5);
+    scene.add(key, rim);
+
+    var tmpV = new THREE.Vector3(), orbit = 0.3;
 
     return {
       scene: scene,
       camera: camera,
+      post: { bloom: 0.55, threshold: 1.5, exposure: 0.85, vignette: 0.6 },
       update: function (f, dt) {
         uniforms.uTime.value = f.time;
         uniforms.uBass.value = f.bass;
@@ -106,16 +105,29 @@ PulseThemes.register({
         uniforms.uTreble.value = f.treble;
         uniforms.uBeat.value = f.beat;
         uniforms.uBands.value.set(f.bands);
-        orb.rotation.y += dt * (0.15 + f.mid * 0.5);
-        orb.rotation.x += dt * 0.05;
-        cage.rotation.y -= dt * (0.1 + f.treble * 0.8);
-        cage.rotation.z += dt * 0.07;
-        cage.scale.setScalar(1 + f.beat * 0.12 + f.bass * 0.08);
-        cage.material.opacity = 0.15 + f.beat * 0.35;
-        dust.rotation.y += dt * (0.1 + f.level * 0.9);
-        var a = f.time * 0.05;
-        camera.position.set(Math.sin(a) * 14, Math.sin(f.time * 0.11) * 2.5, Math.cos(a) * 14);
-        camera.lookAt(0, 0, 0);
+
+        blob.rotation.y += dt * (0.12 + f.mid * 0.4);
+        blob.position.y = 3 + Math.sin(f.time * 0.7) * 0.18;
+        shadow.scale.setScalar(1 + f.bass * 0.2);
+        for (var i = 0; i < rings.length; i++) {
+          rings[i].rotation.z += dt * (0.15 + i * 0.08 + f.treble * 0.8) * (i % 2 ? -1 : 1);
+          rings[i].scale.setScalar(1 + f.beat * 0.06 + f.bass * 0.05);
+          rings[i].position.y = blob.position.y;
+          rings[i].updateMatrixWorld();
+        }
+        for (var s = 0; s < sats.length; s++) {
+          var u = sats[s].userData, R = rings[u.ring];
+          u.phase += dt * u.speed * (0.6 + f.level * 2.5) * (u.ring % 2 ? -1 : 1);
+          var rad = R.geometry.parameters.radius;
+          tmpV.set(Math.cos(u.phase) * rad, Math.sin(u.phase) * rad, 0);
+          sats[s].position.copy(R.localToWorld(tmpV));
+          sats[s].scale.setScalar(1 + f.treble * 2);
+        }
+        rim.intensity = 8 + f.bass * 30;
+
+        orbit += dt * (0.08 + f.level * 0.18);
+        camera.position.set(Math.sin(orbit) * 15, 4.6 + Math.sin(f.time * 0.17) * 1.2, Math.cos(orbit) * 15);
+        camera.lookAt(0, 2.7, 0);
       }
     };
   }
