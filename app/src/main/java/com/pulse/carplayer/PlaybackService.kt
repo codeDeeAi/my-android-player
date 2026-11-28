@@ -130,4 +130,7 @@ object Prefs {
     const val FOLDERS = "folders"
     const val RESUME = "resume"
     const val LATENCY = "latency"
+    const val SOURCE_MODE = "source_mode"
+    const val VIZ_INPUT = "viz_input"
+    const val LAST_SOURCE = "last_source"
 }

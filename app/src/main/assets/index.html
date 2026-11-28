@@ -16,6 +16,7 @@
       <div class="now">
         <div class="art" id="art"><img id="artImg" alt=""></div>
         <div class="meta">
+          <button class="source-chip" id="sourceChip" aria-label="Switch music source"><i id="sourceIcon"></i><span id="sourceLabel">USB / SD</span></button>
           <div class="title" id="title">No song playing</div>
           <div class="sub" id="sub">Tap Library to pick music</div>
         </div>
@@ -84,6 +85,30 @@
       <button class="icon-btn" data-close aria-label="Close" data-icon="close"></button>
     </div>
     <div class="panel-body">
+      <div class="native-only">
+        <h3>Bluetooth &amp; phone</h3>
+        <div class="status-list" id="btStatus"></div>
+        <div class="btn-row">
+          <button class="btn" id="btAccess">Allow media access</button>
+          <button class="btn" id="btSettings">Bluetooth settings</button>
+          <button class="btn ghost" id="btRefresh">Refresh</button>
+        </div>
+
+        <h3>Music source</h3>
+        <div class="seg" id="sourceMode">
+          <button data-v="auto">Auto</button><button data-v="local">USB / SD</button><button data-v="external">Bluetooth</button>
+        </div>
+        <p class="hint">Auto follows whatever started playing last: songs on USB/SD, or your phone over Bluetooth.</p>
+
+        <h3>Visuals for Bluetooth</h3>
+        <div class="seg" id="vizInput">
+          <button data-v="auto">Auto</button><button data-v="system">System</button><button data-v="mic">Mic</button><button data-v="sim">Simulated</button>
+        </div>
+        <p class="hint" id="vizHint"></p>
+        <p class="hint">If “Allow media access” does nothing on your head unit, connect a computer and run once:<br>
+          <code>adb shell cmd notification allow_listener com.pulse.carplayer/com.pulse.carplayer.MediaListenerService</code></p>
+      </div>
+
       <h3>Graphics quality</h3>
       <div class="seg" id="quality">
         <button data-v="low">Low</button><button data-v="medium">Medium</button><button data-v="high">High</button>

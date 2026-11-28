@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.view.View
 import android.view.WindowManager
@@ -66,10 +67,28 @@ class MainActivity : AppCompatActivity() {
     private var triedResume = false
     private var lastArtwork: ByteArray? = null
 
+    // Bluetooth / other apps
+    private lateinit var ext: ExternalMedia
+    private lateinit var tap: ExternalAudioTap
+    private var started = false
+    /** "auto" | "local" | "external" */
+    private var sourceMode = "auto"
+    /** Which source played most recently ("local" or "external"). */
+    private var lastActive = "local"
+    @Volatile private var currentSource = "local"
+    private var extArtKey: Any? = null
+    @Volatile private var extArtworkDataUrl = ""
+
     @Volatile private var stateJson = "{}"
     @Volatile private var libraryJson = "[]"
     @Volatile private var artworkDataUrl = ""
     @Volatile private var scanning = false
+
+    private val micPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            restartTap()
+            updateState(push = true)
+        }
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { rescan() }
@@ -99,6 +118,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         SpectrumAnalyzer.latencyMs = prefs.getLong(Prefs.LATENCY, 250)
+        sourceMode = prefs.getString(Prefs.SOURCE_MODE, "auto") ?: "auto"
+        lastActive = prefs.getString(Prefs.LAST_SOURCE, "local") ?: "local"
+        ext = ExternalMedia(this) { main.post { onExternalChanged() } }
+        tap = ExternalAudioTap(this).apply { mode = prefs.getString(Prefs.VIZ_INPUT, "auto") ?: "auto" }
 
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             WebView.setWebContentsDebuggingEnabled(true)
@@ -160,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             val c = try { future.get() } catch (e: Exception) { return@addListener }
             controller = c
             c.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = updateState(push = true)
+                override fun onEvents(player: Player, events: Player.Events) = onLocalChanged()
                 override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = updateArtwork(mediaMetadata)
             })
             queueIsLibrary = queueMatchesLibrary(c)
@@ -169,9 +192,15 @@ class MainActivity : AppCompatActivity() {
             maybeResume()
         }, MoreExecutors.directExecutor())
         main.post(ticker)
+        started = true
+        ext.start()
+        updateSource()
     }
 
     override fun onStop() {
+        started = false
+        ext.stop()
+        tap.stop()
         main.removeCallbacks(ticker)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -282,38 +311,159 @@ class MainActivity : AppCompatActivity() {
         val lastId = prefs.getString(Prefs.LAST_ID, null) ?: return
         val idx = tracks.indexOfFirst { it.id == lastId }
         if (idx < 0) return
-        c.setMediaItems(mediaItems(), idx, prefs.getLong(Prefs.LAST_POS, 0))
+        val pos = prefs.getLong(Prefs.LAST_POS, 0)
+        val dur = tracks[idx].durationMs
+        c.setMediaItems(mediaItems(), idx, if (dur > 0 && pos > dur - 3000) 0 else pos)
         queueIsLibrary = true
         c.prepare()
-        c.play()
+        // Don't steal audio from the phone: if Bluetooth/another app is playing, or was the
+        // last thing playing when the car was switched off, only load the song (paused).
+        val externalWasLast = prefs.getString(Prefs.LAST_SOURCE, "local") == "external"
+        if (!ext.isPlaying && !externalWasLast) c.play()
+    }
+
+    private fun setLastActive(src: String) {
+        if (lastActive == src) return
+        lastActive = src
+        prefs.edit().putString(Prefs.LAST_SOURCE, src).apply()
     }
 
     // ---------------------------------------------------------------- state → JS
 
+    // ---------------------------------------------------------------- source switching
+
+    private fun localPlaying() = controller?.isPlaying == true
+
+    private fun effectiveSource(): String = when (sourceMode) {
+        "local" -> "local"
+        "external" -> "external"
+        else -> when {
+            localPlaying() -> "local"
+            ext.isPlaying -> "external"
+            lastActive == "external" && ext.connected -> "external"
+            else -> "local"
+        }
+    }
+
+    private fun onLocalChanged() {
+        if (localPlaying()) {
+            setLastActive("local")
+            // Starting a song here pauses the phone / Bluetooth player.
+            if (sourceMode != "external" && ext.isPlaying) ext.pause()
+        }
+        updateSource()
+        updateState(push = true)
+    }
+
+    private fun onExternalChanged() {
+        if (ext.isPlaying) {
+            setLastActive("external")
+            // Phone started playing over Bluetooth: pause our own player so they don't overlap.
+            if (sourceMode != "local" && localPlaying()) controller?.pause()
+        }
+        tap.externalPlaying = ext.isPlaying
+        updateExternalArtwork()
+        updateSource()
+        updateState(push = true)
+    }
+
+    private fun updateSource() {
+        val s = effectiveSource()
+        if (s != currentSource) {
+            currentSource = s
+            emit("art")
+        }
+        val wantTap = started && s == "external" && tap.mode != "sim" && tap.mode != "off"
+        if (wantTap && !tap.running) tap.start()
+        if (!wantTap && tap.running) tap.stop()
+    }
+
+    private fun restartTap() {
+        tap.stop()
+        updateSource()
+    }
+
     private fun updateState(push: Boolean) {
-        val c = controller ?: return
-        val md = c.mediaMetadata
-        val item = c.currentMediaItem
+        if (!::ext.isInitialized) return
+        val c = controller
+        val external = currentSource == "external"
         val json = JSONObject()
-            .put("connected", true)
-            .put("playing", c.isPlaying)
-            .put("playWhenReady", c.playWhenReady)
-            .put("buffering", c.playbackState == Player.STATE_BUFFERING)
-            .put("id", item?.mediaId ?: "")
-            .put("index", if (queueIsLibrary) c.currentMediaItemIndex else -1)
-            .put("title", md.title?.toString() ?: "")
-            .put("artist", md.artist?.toString() ?: "")
-            .put("album", md.albumTitle?.toString() ?: "")
-            .put("pos", c.currentPosition)
-            .put("dur", c.duration.coerceAtLeast(0))
-            .put("shuffle", c.shuffleModeEnabled)
-            .put("repeat", c.repeatMode)
+            .put("connected", c != null)
+            .put("source", currentSource)
+            .put("sourceMode", sourceMode)
+            .put("sourceLabel", if (external) ext.appLabel.ifEmpty { "Bluetooth" } else "USB / SD")
             .put("scanning", scanning)
             .put("latency", SpectrumAnalyzer.latencyMs)
             .put("resume", prefs.getBoolean(Prefs.RESUME, true))
-            .toString()
-        stateJson = json
+            .put("vizInput", tap.mode)
+            .put("tapStatus", if (tap.mode == "sim") "sim" else tap.status)
+            .put("micPermission", tap.hasMicPermission())
+            .put("ext", JSONObject()
+                .put("access", ext.hasAccess())
+                .put("connected", ext.connected)
+                .put("app", ext.appLabel)
+                .put("pkg", ext.packageName)
+                .put("sessions", ext.sessionPackages.joinToString(", "))
+                .put("avrcp", ext.avrcpAvailable)
+                .put("viaAvrcp", ext.viaAvrcp)
+                .put("playing", ext.isPlaying)
+                .put("canSeek", ext.canSeek))
+        if (external) {
+            json.put("playing", ext.isPlaying)
+                .put("playWhenReady", ext.isPlaying)
+                .put("buffering", false)
+                .put("id", "ext:" + ext.packageName + ":" + ext.title)
+                .put("index", -1)
+                .put("title", ext.title)
+                .put("artist", ext.artist)
+                .put("album", ext.album)
+                .put("pos", ext.positionMs)
+                .put("dur", ext.durationMs)
+                .put("canSeek", ext.canSeek)
+                .put("shuffle", false)
+                .put("repeat", 0)
+        } else if (c != null) {
+            val md = c.mediaMetadata
+            json.put("playing", c.isPlaying)
+                .put("playWhenReady", c.playWhenReady)
+                .put("buffering", c.playbackState == Player.STATE_BUFFERING)
+                .put("id", c.currentMediaItem?.mediaId ?: "")
+                .put("index", if (queueIsLibrary) c.currentMediaItemIndex else -1)
+                .put("title", md.title?.toString() ?: "")
+                .put("artist", md.artist?.toString() ?: "")
+                .put("album", md.albumTitle?.toString() ?: "")
+                .put("pos", c.currentPosition)
+                .put("dur", c.duration.coerceAtLeast(0))
+                .put("canSeek", true)
+                .put("shuffle", c.shuffleModeEnabled)
+                .put("repeat", c.repeatMode)
+        }
+        stateJson = json.toString()
         if (push) emit("state")
+    }
+
+    private fun updateExternalArtwork() {
+        val bmp = ext.artwork
+        val key: Any? = bmp?.let { System.identityHashCode(it).toString() + ext.title }
+        if (key == extArtKey) return
+        extArtKey = key
+        if (bmp == null) {
+            extArtworkDataUrl = ""
+            if (currentSource == "external") emit("art")
+            return
+        }
+        io.execute {
+            extArtworkDataUrl = try {
+                val scale = 320f / maxOf(bmp.width, bmp.height)
+                val small = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
+                    (bmp.height * scale).toInt().coerceAtLeast(1), true) else bmp
+                val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+            } catch (e: Exception) {
+                ""
+            }
+            main.post { if (currentSource == "external") emit("art") }
+        }
     }
 
     private fun updateArtwork(md: MediaMetadata) {
@@ -348,6 +498,23 @@ class MainActivity : AppCompatActivity() {
         main.post { web.evaluateJavascript("window.Pulse && Pulse.onNative('$event')", null) }
     }
 
+    private fun setSourceModeInternal(mode: String) {
+        sourceMode = if (mode == "local" || mode == "external") mode else "auto"
+        prefs.edit().putString(Prefs.SOURCE_MODE, sourceMode).apply()
+        if (sourceMode == "external") setLastActive("external")
+        if (sourceMode == "local") setLastActive("local")
+        updateSource()
+        updateState(push = true)
+    }
+
+    private fun openSettings(action: String, fallback: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (e: Exception) {
+            Toast.makeText(this, fallback, Toast.LENGTH_LONG).show()
+        }
+    }
+
     // ---------------------------------------------------------------- JS bridge
 
     /** Methods called from JavaScript. They run on a WebView thread, so player calls hop to main. */
@@ -356,11 +523,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface fun getState(): String = stateJson
         @JavascriptInterface fun getLibrary(): String = libraryJson
-        @JavascriptInterface fun getArtwork(): String = artworkDataUrl
+        @JavascriptInterface fun getArtwork(): String =
+            if (currentSource == "external") extArtworkDataUrl else artworkDataUrl
 
         @JavascriptInterface
         fun getSpectrum(): String {
-            val s = SpectrumAnalyzer.latest() ?: return ""
+            val s = (if (currentSource == "external") tap.latest() else SpectrumAnalyzer.latest()) ?: return ""
             val sb = StringBuilder(s.size * 4)
             for (i in s.indices) {
                 if (i > 0) sb.append(',')
@@ -372,6 +540,8 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun playIndex(i: Int) = ui { c ->
             if (i !in tracks.indices) return@ui
+            if (sourceMode == "external") setSourceModeInternal("auto")
+            setLastActive("local")
             if (queueIsLibrary && c.mediaItemCount == tracks.size) {
                 c.seekTo(i, 0)
             } else {
@@ -383,7 +553,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun togglePlay() = ui { c ->
+        fun togglePlay() = main.post {
+            if (currentSource == "external") { ext.toggle(); return@post }
+            val c = controller ?: return@post
             if (c.mediaItemCount == 0) {
                 if (tracks.isNotEmpty()) playIndex(0)
             } else if (c.isPlaying) c.pause() else {
@@ -393,9 +565,41 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        @JavascriptInterface fun next() = ui { it.seekToNext() }
-        @JavascriptInterface fun previous() = ui { it.seekToPrevious() }
-        @JavascriptInterface fun seekTo(ms: Double) = ui { it.seekTo(ms.toLong()) }
+        @JavascriptInterface fun next() = main.post { if (currentSource == "external") ext.next() else controller?.seekToNext() }
+        @JavascriptInterface fun previous() = main.post { if (currentSource == "external") ext.previous() else controller?.seekToPrevious() }
+        @JavascriptInterface fun seekTo(ms: Double) = main.post {
+            if (currentSource == "external") ext.seekTo(ms.toLong()) else controller?.seekTo(ms.toLong())
+        }
+
+        /** "auto" | "local" | "external" */
+        @JavascriptInterface fun setSourceMode(mode: String) = main.post { setSourceModeInternal(mode) }
+
+        /** "auto" | "system" | "mic" | "sim" | "off" */
+        @JavascriptInterface
+        fun setVizInput(mode: String) = main.post {
+            tap.mode = mode
+            prefs.edit().putString(Prefs.VIZ_INPUT, mode).apply()
+            if ((mode == "auto" || mode == "system" || mode == "mic") && !tap.hasMicPermission()) {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else restartTap()
+            updateState(push = true)
+        }
+
+        @JavascriptInterface
+        fun requestMic() = main.post { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+
+        @JavascriptInterface
+        fun openMediaAccess() = main.post {
+            openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                "This head unit hides the notification-access screen. See Settings → Bluetooth for the adb command.")
+        }
+
+        @JavascriptInterface
+        fun openBluetoothSettings() = main.post {
+            openSettings(Settings.ACTION_BLUETOOTH_SETTINGS, "Couldn't open Bluetooth settings on this unit.")
+        }
+
+        @JavascriptInterface fun refreshExternal() = main.post { ext.refresh() }
         @JavascriptInterface fun setShuffle(on: Boolean) = ui { it.shuffleModeEnabled = on }
 
         @JavascriptInterface

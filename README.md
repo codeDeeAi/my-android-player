@@ -26,6 +26,44 @@ WebView UI: player controls + Three.js visualizer themes
   (you can turn this off in Settings).
 - It rescans automatically when a USB stick or SD card is indexed.
 
+## Bluetooth: control and visualize your phone
+
+When your phone is connected to the head unit over Bluetooth, Pulse Player shows
+what's playing on the phone (title, artist, album, artwork and position) and
+controls it: play, pause, next, previous and seek. A badge on the now-playing card
+shows the current source. Tap it to switch between **USB / SD** and **Bluetooth**.
+
+**One-time setup:** open Settings → *Bluetooth & phone* → **Allow media access**
+and enable Pulse Player. (That's Android's "notification access", the permission
+apps need to read other players' media controls.) Some head units hide that
+screen. In that case, connect a computer and run this once:
+
+```bash
+adb shell cmd notification allow_listener com.pulse.carplayer/com.pulse.carplayer.MediaListenerService
+```
+
+**How it works:**
+
+- **Controls:** Pulse reads the media session of the head unit's Bluetooth music
+  app, the same channel the lock screen and steering-wheel buttons use. On units
+  that run Android's own Bluetooth stack, it also connects to Android's built-in
+  Bluetooth player directly.
+- **Auto source:** whatever started playing last wins. Playing a USB/SD song pauses
+  the phone, and pressing play on the phone pauses the USB/SD song. On start-up the
+  app won't interrupt your phone: if Bluetooth was playing last, the USB song loads
+  paused.
+- **Visuals for Bluetooth** (Settings → *Visuals for Bluetooth*):
+  - **Auto** tries each of the next three in order.
+  - **System** reads the audio Android plays. This works when the head unit's
+    Bluetooth app plays through Android.
+  - **Mic** listens to the cabin through the head unit's microphone. It reacts
+    to bass and beats.
+  - **Simulated** animates to a steady beat. It's the fallback when the
+    Bluetooth audio is wired straight to the amplifier and the app can't hear it.
+
+The *Bluetooth & phone* section shows live diagnostics: media access, which player
+was found, and which visual input is working on your unit.
+
 ## Visualizer themes
 
 | Theme | What it looks like |

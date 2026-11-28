@@ -13,7 +13,9 @@
     palette: '<path d="M12 2a10 10 0 1 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A5.6 5.6 0 0 0 22 9.8C22 5.5 17.5 2 12 2z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7.5" cy="11" r="1.5" fill="currentColor"/><circle cx="10.5" cy="7" r="1.5" fill="currentColor"/><circle cx="15.5" cy="7.5" r="1.5" fill="currentColor"/>',
     settings: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>',
-    close: '<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+    close: '<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+    bluetooth: '<path d="M7 7l10 10-5 5V2l5 5L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    usb: '<path d="M12 2v15M12 2l-3 4h6l-3-4zM12 17a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 13l-5-3V8M12 11l5-3V6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="5.5" y="6" width="3" height="2.5" fill="currentColor"/><circle cx="17" cy="5.5" r="1.4" fill="currentColor"/>'
   };
   function icon(el, name) { el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>'; }
   function $(id) { return document.getElementById(id); }
@@ -39,6 +41,10 @@
     var dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     var has = Bridge.spectrum(features.raw);
+    if (!has && state.source === 'external' && state.playing && state.vizInput !== 'off') {
+      synthBeat(features.raw, now / 1000);
+      has = true;
+    }
     features.update(has, dt);
     if (viz.frame(features, dt)) fpsFrames++;
     fpsTime += dt;
@@ -49,6 +55,18 @@
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
+
+  /** A believable 120 BPM spectrum, used when Bluetooth audio can't be heard by the app. */
+  function synthBeat(out, t) {
+    var beat = (t * 2) % 1, kick = Math.exp(-beat * 7), snare = Math.exp(-((t * 2 + 0.5) % 1) * 9);
+    for (var k = 0; k < out.length; k++) {
+      var x = k / out.length;
+      var v = 0.5 - x * 0.3 + Math.sin(t * 1.3 + k * 0.35) * 0.1 + Math.sin(t * 2.7 - k * 0.7) * 0.07;
+      if (k < 12) v += kick * 0.45 * (1 - k / 12);
+      if (k > 20 && k < 44) v += snare * 0.2;
+      out[k] = Math.max(0, Math.min(1, v));
+    }
+  }
 
   var themes = PulseThemes.list();
   function themeName(id) { var t = themes.filter(function (x) { return x.id === id; })[0]; return t ? t.name : id; }
@@ -108,6 +126,14 @@
     var rep = $('repeat');
     rep.classList.toggle('on', state.repeat > 0);
     rep.classList.toggle('repeat-one', state.repeat === 1);
+    var isExt = state.source === 'external';
+    document.body.classList.toggle('ext', isExt);
+    $('sourceLabel').textContent = state.sourceLabel || 'USB / SD';
+    if ($('sourceIcon')._src !== state.source) { $('sourceIcon')._src = state.source; icon($('sourceIcon'), isExt ? 'bluetooth' : 'usb'); }
+    $('seek').parentNode.classList.toggle('locked', state.canSeek === false);
+    if (isExt && !state.title) $('title').textContent = state.ext && state.ext.connected ? 'Nothing playing on ' + (state.sourceLabel || 'Bluetooth') : 'Waiting for your phone';
+    if (isExt && !state.title) $('sub').textContent = state.ext && state.ext.access ? 'Press play on your phone or here' : 'Allow media access in Settings';
+    renderBtStatus();
     if (state.id !== lastCurrentId) { lastCurrentId = state.id; renderList(true); }
     if (!state.playing) wake(); // keep controls visible while paused
   }
@@ -314,6 +340,7 @@
       Array.prototype.forEach.call(el.children, function (b) { b.classList.toggle('on', b.getAttribute('data-v') === String(v)); });
     }
     paint(value);
+    var current = String(value);
     el.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;
@@ -321,8 +348,71 @@
       paint(v);
       onPick(v);
     });
+    return function (v) { if (String(v) !== current) { current = String(v); paint(v); } };
   }
   seg('quality', settings.quality, function (v) { settings.quality = v; save(); viz.setQuality(v); });
+  var paintSource = seg('sourceMode', 'auto', function (v) { Bridge.setSourceMode(v); });
+  var paintViz = seg('vizInput', 'auto', function (v) { Bridge.setVizInput(v); });
+
+  $('sourceChip').addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (!Bridge.isNative) { toast('Bluetooth works on the head unit only'); return; }
+    if (state.source !== 'external' && state.ext && !state.ext.access && !state.ext.connected) {
+      showPanel('settings');
+      toast('Allow media access first');
+      return;
+    }
+    var to = state.source === 'external' ? 'local' : 'external';
+    Bridge.setSourceMode(to);
+    toast(to === 'external' ? 'Bluetooth / phone' : 'USB / SD');
+  });
+  $('btAccess').addEventListener('click', function () { Bridge.openMediaAccess(); });
+  $('btSettings').addEventListener('click', function () { Bridge.openBluetoothSettings(); });
+  $('btRefresh').addEventListener('click', function () { Bridge.refreshExternal(); });
+
+  var TAP_TEXT = {
+    'system:ok': ['ok', 'Visuals: hearing the phone audio directly'],
+    'system:waiting': ['warn', 'Visuals: listening for system audio…'],
+    'system:silent': ['warn', 'Visuals: system audio is silent (Bluetooth bypasses Android on this unit) — using a simulated beat'],
+    'system:unavailable': ['bad', 'Visuals: system audio capture not supported here'],
+    'system:no-permission': ['bad', 'Visuals: microphone/recording permission needed'],
+    'mic:ok': ['ok', 'Visuals: listening through the microphone'],
+    'mic:no-permission': ['bad', 'Visuals: microphone permission needed'],
+    'mic:unavailable': ['bad', 'Visuals: microphone not available — using a simulated beat'],
+    'sim': ['ok', 'Visuals: simulated beat'],
+    'off': ['warn', 'Visuals: start when Bluetooth music plays']
+  };
+  function row(kind, text, small) {
+    var mark = kind === 'ok' ? '✓' : kind === 'bad' ? '✕' : '•';
+    return '<div class="status-row"><b class="' + kind + '">' + mark + '</b><div>' + esc(text) +
+      (small ? '<small>' + esc(small) + '</small>' : '') + '</div></div>';
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var lastBt = '';
+  function renderBtStatus() {
+    if (!Bridge.isNative || !state.ext) return;
+    var e = state.ext;
+    var html = '';
+    html += e.access ? row('ok', 'Media access allowed') : row('bad', 'Media access not allowed', 'Needed to see and control your phone\'s music. Tap “Allow media access”, then enable Pulse Player.');
+    if (e.connected) html += row('ok', 'Player found: ' + (e.app || e.pkg), (e.viaAvrcp ? 'Android Bluetooth (AVRCP)' : e.pkg) + (e.canSeek ? ' · seeking supported' : ' · no seeking'));
+    else html += row('warn', 'No player found yet', 'Connect your phone over Bluetooth and press play on it.');
+    if (e.sessions) html += row('ok', 'Players on this unit', e.sessions);
+    html += row(e.avrcp ? 'ok' : 'warn', e.avrcp ? 'Android Bluetooth stack: available' : 'Android Bluetooth stack: not used by this unit',
+      e.avrcp ? '' : 'Your unit probably uses its own Bluetooth app — that\'s fine if it appears above.');
+    var t = TAP_TEXT[state.tapStatus] || ['warn', 'Visuals: ' + state.tapStatus];
+    html += row(t[0], t[1]);
+    if (!state.micPermission && state.vizInput !== 'sim') html += row('warn', 'Recording permission not granted', 'Needed for System and Mic visuals.');
+    if (html !== lastBt) { $('btStatus').innerHTML = html; lastBt = html; }
+    $('btAccess').classList.toggle('hidden', !!e.access);
+    paintSource(state.sourceMode || 'auto');
+    paintViz(state.vizInput || 'auto');
+    $('vizHint').textContent = {
+      auto: 'Tries system audio first, then the microphone, then a simulated beat.',
+      system: 'Reads the audio Android plays. Works only if Bluetooth audio passes through Android.',
+      mic: 'Listens to the cabin through the head unit microphone. Reacts to bass and beats.',
+      sim: 'No listening — animates to a steady beat while your phone plays.'
+    }[state.vizInput] || '';
+  }
   seg('autohide', settings.autohide, function (v) { settings.autohide = +v; save(); });
 
   $('showFps').checked = settings.showFps;
