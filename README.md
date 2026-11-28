@@ -57,9 +57,8 @@ The release APK is signed with the debug key so you can side-load it directly.
 
 Every release has a ready-to-install APK attached:
 
-1. On the phone, open the repo's **Releases** page in Chrome
-   (`github.com/codeDeeAi/my-android-player/releases`). The repo is private, so
-   sign in to GitHub in the browser first.
+1. On the phone, open the latest release in Chrome:
+   https://github.com/codeDeeAi/my-android-player/releases/latest
 2. Tap **app-release.apk** under *Assets* to download it.
 3. Open the download. When Android blocks it, tap **Settings** → turn on
    **Allow from this source** for Chrome → go back → **Install**.
